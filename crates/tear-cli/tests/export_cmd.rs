@@ -495,6 +495,12 @@ fn export_refuses_a_malformed_service_reply_and_writes_no_file() {
         r#"{ kind: "respond", text: "not an HTTP response" }"#,
     );
     assert_ne!(malformed, fixtures::SERVICE_EXPORT);
+    assert!(malformed.contains(r#"{ kind: "respond", text: "not an HTTP response" }"#));
+    let malformed = malformed.replace(
+        "    app.done = app.response.then(async (res) => {\n      app.responded = true;\n      const body = JSON.parse(await res.text()) as { ok?: boolean };\n      app.reply = app.bug || body.ok !== true ? \"declined\" : \"ok\";\n      app.busy = false;\n    });",
+        "    app.done = app.response\n      .then(async (res) => {\n        app.responded = true;\n        const body = JSON.parse(await res.text()) as { ok?: boolean };\n        app.reply = app.bug || body.ok !== true ? \"declined\" : \"ok\";\n        app.busy = false;\n      })\n      .catch(() => {\n        app.responded = true;\n        app.reply = \"malformed\";\n        app.busy = false;\n      });",
+    );
+    assert!(malformed.contains("app.reply = \"malformed\""));
     project.install("service.tear.ts", &malformed);
     let token = capture_token_for(
         &project,

@@ -1655,7 +1655,10 @@ fn parse_http_response(bytes: &[u8]) -> Option<ParsedHttpReply> {
 
     let mut lines = head.split("\r\n");
     let status_line = lines.next()?;
-    let mut parts = status_line.split_whitespace();
+    if status_line.contains(['\r', '\n']) {
+        return None;
+    }
+    let mut parts = status_line.split(' ');
     let http_ver = parts.next()?;
     if !matches!(http_ver, "HTTP/1.0" | "HTTP/1.1") {
         return None;
@@ -1672,17 +1675,19 @@ fn parse_http_response(bytes: &[u8]) -> Option<ParsedHttpReply> {
     let mut headers = Vec::new();
     let mut is_json_ct = false;
     for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            let name = k.trim().to_ascii_lowercase();
-            let val = v.trim().to_owned();
-            if name == "content-type" && val.to_ascii_lowercase().contains("application/json") {
-                is_json_ct = true;
-            }
-            if matches!(name.as_str(), "content-length" | "connection") {
-                continue;
-            }
-            headers.push((name, val));
+        if line.contains(['\r', '\n']) {
+            return None;
         }
+        let (k, v) = line.split_once(':')?;
+        let name = k.trim().to_ascii_lowercase();
+        let val = v.trim().to_owned();
+        if name == "content-type" && val.to_ascii_lowercase().contains("application/json") {
+            is_json_ct = true;
+        }
+        if matches!(name.as_str(), "content-length" | "connection") {
+            continue;
+        }
+        headers.push((name, val));
     }
 
     let body = if body_bytes.is_empty() {
@@ -2391,6 +2396,7 @@ mod tests {
     fn accepts_http_1_0_and_1_1_status_codes() {
         for (raw, expected_status) in [
             (&b"HTTP/1.0 100 Continue\r\n\r\n"[..], 100),
+            (&b"HTTP/1.1 200\r\n\r\n"[..], 200),
             (&b"HTTP/1.1 200 OK\r\n\r\n"[..], 200),
             (&b"HTTP/1.1 599 Odd\r\n\r\n"[..], 599),
         ] {
@@ -2413,6 +2419,12 @@ mod tests {
             b"HTTP/1.1 0 Zero\r\n\r\n",
             b"HTTP/1.1 +200 OK\r\n\r\n",
             b"HTTP/1.1 0200 OK\r\n\r\n",
+            b" HTTP/1.1 200 OK\r\n\r\n",
+            b"HTTP/1.1\t200 OK\r\n\r\n",
+            b"HTTP/1.1  200 OK\r\n\r\n",
+            b"HTTP/1.1 200 OK\nX-Test: 1\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nBrokenHeader\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nX-Test: 1\nY-Test: 2\r\n\r\n",
         ];
         for raw in malformed {
             assert!(
