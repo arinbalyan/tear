@@ -639,6 +639,11 @@ export function effectIntlSystem(engine: "bun" | "node") {
                 "calendar,day,hour,microsecond,millisecond,minute,month,nanosecond,offset",
               ],
               [
+                "offset",
+                "+00:00[UTC]",
+                "calendar,day,hour,microsecond,millisecond,minute,month,nanosecond,offset",
+              ],
+              [
                 "timeZone",
                 "Bogus/Zone",
                 "calendar,day,hour,microsecond,millisecond,minute,month,nanosecond,second,timeZone",
@@ -675,6 +680,69 @@ export function effectIntlSystem(engine: "bun" | "node") {
                 `duration compare invalid relativeTo ${field} read order`,
               );
             }
+            for (const calendar of [
+              "2020-01-01",
+              "2020-01-01[u-ca=gregory]",
+              "2020-01-01T00:00:00Z",
+            ] as const) {
+              const relativeTo = { calendar, year: 2020, month: 1, day: 1, hour: 12 };
+              expect(
+                Temporal["Duration"].from({ hours: 1 }).round({
+                  largestUnit: "day",
+                  relativeTo,
+                }).toString() === "PT1H",
+                `duration round ISO calendar string ${calendar}`,
+              );
+              expect(
+                Temporal["Duration"].from({ hours: 1 }).total({ unit: "hours", relativeTo }) === 1,
+                `duration total ISO calendar string ${calendar}`,
+              );
+              expect(
+                Temporal["Duration"].compare(
+                  Temporal["Duration"].from({ days: 1 }),
+                  Temporal["Duration"].from({ hours: 24 }),
+                  { relativeTo },
+                ) === 0,
+                `duration compare ISO calendar string ${calendar}`,
+              );
+            }
+            let isoStringEraReads = 0;
+            expect(
+              Temporal["Duration"].from({ hours: 1 }).round({
+                largestUnit: "day",
+                relativeTo: {
+                  calendar: "2020-01-01",
+                  year: 2020,
+                  month: 1,
+                  day: 1,
+                  hour: 12,
+                  get era() {
+                    isoStringEraReads += 1;
+                    return "ce";
+                  },
+                  get eraYear() {
+                    isoStringEraReads += 1;
+                    return 2020;
+                  },
+                },
+              }).toString() === "PT1H" && isoStringEraReads === 0,
+              "duration round ISO calendar string skips era getters",
+            );
+            expect(
+              Temporal["Duration"].from({ hours: 1 }).round({
+                largestUnit: "day",
+                relativeTo: {
+                  calendar: "2020-01-01T00:00:00Z",
+                  year: 2020,
+                  month: 1,
+                  day: 1,
+                  hour: 12,
+                  era: Symbol("ignored"),
+                  eraYear: 2020,
+                },
+              }).toString() === "PT1H",
+              "duration round ISO calendar string skips symbol era",
+            );
             const hebrewLeap = { calendar: "hebrew", monthCode: "M05L", day: 1, hour: 12, year: 5781 };
             expect(
               Temporal["Duration"].from({ hours: 1 }).round({

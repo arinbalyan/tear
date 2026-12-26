@@ -798,7 +798,7 @@ function snapshotTemporalLike(
   isZonedDateTime?: (value: unknown) => boolean,
   fields: readonly string[] = TEMPORAL_BAG_FIELDS,
   effectiveCalendar?: string,
-  validateField?: (field: string, value: unknown) => void,
+  validateField?: (field: string, value: unknown) => unknown,
 ): unknown {
   if (!isObjectLike(value)) return value;
   if (isZonedDateTime !== undefined && isZonedDateTime(value)) return value;
@@ -832,7 +832,10 @@ function snapshotTemporalLike(
     } else {
       copy[k] = +(v as number);
     }
-    if (validateField !== undefined) validateField(k, copy[k]);
+    if (validateField !== undefined) {
+      const validated = validateField(k, copy[k]);
+      if (k === "calendar" && typeof validated === "string") resolvedCalendar = validated;
+    }
   }
   return copy;
 }
@@ -869,12 +872,27 @@ export function installIntlWatchHooks(ctx: IntlWatchContext): void {
   const rawInstantCtor = rawTemporal?.ctors["Instant"]?.ctor;
   const rawInstantFrom = rawTemporal?.ctors["Instant"]?.statics["from"]?.value;
   const rawPlainDateCtor = rawTemporal?.ctors["PlainDate"]?.ctor;
+  const rawPlainDateProto = rawTemporal?.ctors["PlainDate"]?.proto;
+  const rawWithCalendar =
+    rawPlainDateProto === undefined
+      ? undefined
+      : (rawReflectApply(rawWeakMapGet, rawTemporalMemberDescriptors, [rawPlainDateProto]) as
+          | Record<string, PropertyDescriptor>
+          | undefined)?.["withCalendar"]?.value;
   let rawDurationZero: unknown;
   if (rawDurationCtor !== undefined) {
     try {
       rawDurationZero = rawReflectConstruct(rawDurationCtor, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     } catch {
       rawDurationZero = undefined;
+    }
+  }
+  let rawPlainDateBase: unknown;
+  if (rawPlainDateCtor !== undefined) {
+    try {
+      rawPlainDateBase = rawReflectConstruct(rawPlainDateCtor, [2020, 1, 1]);
+    } catch {
+      rawPlainDateBase = undefined;
     }
   }
   const validateDurationField = (field: string, value: number): void => {
@@ -1457,12 +1475,15 @@ export function installIntlWatchHooks(ctx: IntlWatchContext): void {
       rawReflectApply(toZonedDateTimeISO as AnyFn, instant, [zone]);
     });
   };
-  const validateRelativeToField = (field: string, value: unknown): void => {
+  const validateRelativeToField = (field: string, value: unknown): unknown => {
     if (field === "calendar") {
-      if (rawPlainDateCtor !== undefined) {
-        withAuthorizedNative({ clock: true }, () => {
-          rawReflectConstruct(rawPlainDateCtor, [2020, 1, 1, value]);
+      if (typeof rawWithCalendar === "function" && rawPlainDateBase !== undefined) {
+        const canonical = withAuthorizedNative({ clock: true }, () => {
+          const date = rawReflectApply(rawWithCalendar as AnyFn, rawPlainDateBase, [value]) as object;
+          const getter = rawTemporalBrand.plainDateCalendar;
+          return getter === undefined ? undefined : rawReflectApply(getter, date, []);
         });
+        if (typeof canonical === "string") return canonical;
       }
       return;
     }
@@ -1473,7 +1494,14 @@ export function installIntlWatchHooks(ctx: IntlWatchContext): void {
     if (field === "offset") {
       const offset = value as string;
       const sign = offset[0];
-      if (sign !== "+" && sign !== "-") throw new RangeError("invalid UTC offset");
+      let hasBracket = false;
+      for (let i = 0; i < offset.length; i++) {
+        if (offset[i] === "[") {
+          hasBracket = true;
+          break;
+        }
+      }
+      if ((sign !== "+" && sign !== "-") || hasBracket) throw new RangeError("invalid UTC offset");
       if (typeof rawInstantFrom === "function" && rawInstantCtor !== undefined) {
         withAuthorizedNative({ clock: true }, () => {
           rawReflectApply(rawInstantFrom as AnyFn, rawInstantCtor, [`2020-01-01T00:00:00${offset}`]);
